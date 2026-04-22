@@ -12,6 +12,8 @@ import {
 type Lang = "en" | "uk";
 type Role = "Admin" | "Customer";
 type Product = { id: number; name: string; description: string; price: number; category: string };
+type Category = { id: number; name: string };
+type Account = { id: number; name: string; email: string; role: Role };
 type Order = {
   id: number;
   userId: number;
@@ -21,9 +23,10 @@ type Order = {
 type User = { sub: number; email: string; role: Role; name: string };
 
 const api = {
-  auth: "http://localhost:4001",
-  product: "http://localhost:4003",
-  order: "http://localhost:4004"
+  auth: import.meta.env.VITE_AUTH_API_URL || "http://localhost:4001",
+  user: import.meta.env.VITE_USER_API_URL || "http://localhost:4002",
+  product: import.meta.env.VITE_PRODUCT_API_URL || "http://localhost:4003",
+  order: import.meta.env.VITE_ORDER_API_URL || "http://localhost:4004"
 };
 
 const dictionary: Record<Lang, Record<string, string>> = {
@@ -39,6 +42,10 @@ const dictionary: Record<Lang, Record<string, string>> = {
     addToCart: "Add to cart",
     details: "Details",
     createProduct: "Create product",
+    createCategory: "Create category",
+    manageUsers: "Manage users",
+    makeAdmin: "Make admin",
+    makeCustomer: "Make customer",
     manageOrders: "Manage orders",
     search: "Search",
     category: "Category",
@@ -65,6 +72,10 @@ const dictionary: Record<Lang, Record<string, string>> = {
     addToCart: "Додати в кошик",
     details: "Деталі",
     createProduct: "Створити продукт",
+    createCategory: "Створити категорію",
+    manageUsers: "Керування користувачами",
+    makeAdmin: "Зробити адміністратором",
+    makeCustomer: "Зробити користувачем",
     manageOrders: "Керування замовленнями",
     search: "Пошук",
     category: "Категорія",
@@ -230,7 +241,6 @@ function AuthPage({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<Role>("Customer");
   const [message, setMessage] = useState("");
   const nav = useNavigate();
 
@@ -238,7 +248,7 @@ function AuthPage({
     e.preventDefault();
     const body =
       mode === "register"
-        ? { name, email, password, role }
+        ? { name, email, password }
         : {
             email,
             password
@@ -264,12 +274,6 @@ function AuthPage({
         {mode === "register" && <input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} required />}
         <input placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-        {mode === "register" && (
-          <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
-            <option value="Customer">Customer</option>
-            <option value="Admin">Admin</option>
-          </select>
-        )}
         <button type="submit">{t(mode)}</button>
       </form>
       <p>{message}</p>
@@ -457,10 +461,13 @@ function AdminPage({
   authHeader: Record<string, string>;
 }) {
   const [orders, setOrders] = useState<Order[]>([]);
+  const [users, setUsers] = useState<Account[]>([]);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState(0);
   const [category, setCategory] = useState("");
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [newCategory, setNewCategory] = useState("");
   const [message, setMessage] = useState("");
 
   const loadOrders = async () => {
@@ -472,8 +479,32 @@ function AdminPage({
     setOrders(data?.orders || []);
   };
 
+  const loadUsers = async () => {
+    const { data } = await request<{ users: Account[] }>(
+      `${api.user}/users`,
+      { method: "GET", headers: authHeader },
+      lang
+    );
+    setUsers(data?.users || []);
+  };
+
+  const loadCategories = async () => {
+    const { data } = await request<{ categories: Category[] }>(
+      `${api.product}/categories`,
+      { method: "GET" },
+      lang
+    );
+    const loaded = data?.categories || [];
+    setCategories(loaded);
+    if (!category && loaded.length > 0) {
+      setCategory(loaded[0].name);
+    }
+  };
+
   useEffect(() => {
     void loadOrders();
+    void loadCategories();
+    void loadUsers();
   }, [lang]);
 
   const createProduct = async () => {
@@ -489,6 +520,22 @@ function AdminPage({
     setMessage(error || "OK");
   };
 
+  const createCategory = async () => {
+    if (!newCategory.trim()) return;
+    const { data, error } = await request<{ category: Category }>(
+      `${api.product}/categories`,
+      { method: "POST", headers: authHeader, body: JSON.stringify({ name: newCategory }) },
+      lang
+    );
+    if (error) return setMessage(error);
+    setNewCategory("");
+    if (data?.category) {
+      setCategories((prev) => [...prev, data.category].sort((a, b) => a.name.localeCompare(b.name)));
+      setCategory(data.category.name);
+    }
+    setMessage("OK");
+  };
+
   const updateStatus = async (id: number, status: Order["status"]) => {
     await request(
       `${api.order}/orders/${id}/status`,
@@ -496,6 +543,16 @@ function AdminPage({
       lang
     );
     await loadOrders();
+  };
+
+  const updateUserRole = async (id: number, role: Role) => {
+    const { error } = await request<{ user: Account }>(
+      `${api.user}/users/${id}/role`,
+      { method: "PATCH", headers: authHeader, body: JSON.stringify({ role }) },
+      lang
+    );
+    if (error) return setMessage(error);
+    await loadUsers();
   };
 
   return (
@@ -506,8 +563,19 @@ function AdminPage({
         <input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
         <input placeholder="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
         <input placeholder="Price" type="number" value={price} onChange={(e) => setPrice(Number(e.target.value))} />
-        <input placeholder="Category" value={category} onChange={(e) => setCategory(e.target.value)} />
+        <select value={category} onChange={(e) => setCategory(e.target.value)}>
+          {categories.map((c) => (
+            <option key={c.id} value={c.name}>
+              {c.name}
+            </option>
+          ))}
+        </select>
         <button onClick={createProduct}>{t("save")}</button>
+      </div>
+      <h3>{t("createCategory")}</h3>
+      <div className="form">
+        <input placeholder={t("category")} value={newCategory} onChange={(e) => setNewCategory(e.target.value)} />
+        <button onClick={createCategory}>{t("save")}</button>
       </div>
       <p>{message}</p>
 
@@ -521,6 +589,19 @@ function AdminPage({
                 {s}
               </button>
             ))}
+          </div>
+        </article>
+      ))}
+
+      <h3>{t("manageUsers")}</h3>
+      {users.map((u) => (
+        <article key={u.id}>
+          <p>
+            ID: {u.id} / {u.email} / {t("userRole")}: {u.role}
+          </p>
+          <div className="row">
+            <button onClick={() => updateUserRole(u.id, "Admin")}>{t("makeAdmin")}</button>
+            <button onClick={() => updateUserRole(u.id, "Customer")}>{t("makeCustomer")}</button>
           </div>
         </article>
       ))}
